@@ -1,0 +1,494 @@
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum Category {
+  MARKETING
+  TRANSACTIONAL
+  NOTIFICATION
+}
+
+enum Status {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum Role {
+  ADMIN
+  MANAGER
+  AGENT
+  PRESALES
+  SALES
+}
+
+enum ConversationStatus {
+  OPEN
+  ASSIGNED
+  CLOSED
+}
+
+enum MessageDirection {
+  INBOUND // From customer
+  OUTBOUND // From agent/system
+}
+
+model Tenant {
+  id               String           @id @default(auto()) @map("_id") @db.ObjectId
+  name             String
+  businessId       String // Meta business ID
+  phoneNumberId    String // Meta phone number ID
+  displayNumber    String
+  accessToken      String
+  webhookVerifyKey String
+  appSecret        String?
+  company          String?
+  country          String?
+  contacts         Contact[]
+  userIds          String[]         @db.ObjectId
+  users            User[]           @relation(fields: [userIds], references: [id])
+  groups           Group[]
+  exporthistory    ExportHistory[]
+  importhistory    ImportHistory[]
+  botTrigger       BotTrigger[]
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @default(now())
+  bots             Bot[]
+  broadcasts       Broadcast[]
+  broadcastdrafts  BroadcastDraft[]
+  conversations    Conversation[]
+}
+
+model User {
+  id               String            @id @default(auto()) @map("_id") @db.ObjectId
+  tenantIds        String[]          @db.ObjectId
+  tenants          Tenant[]          @relation(fields: [tenantIds], references: [id])
+  role             Role              @default(AGENT)
+  email            String            @unique
+  passwordHash     String
+  fullName         String?
+  company          String[]          @default([])
+  country          String?
+  states           String[]          @default([])
+  isActive         Boolean           @default(true)
+  lastLogin        DateTime?
+  createdAt        DateTime          @default(now())
+  resetToken       String?
+  resetTokenExpiry DateTime?
+  exportHistories  ExportHistory[]   @relation("ExportedByUser")
+  templates        Template[]
+  assignments      AgentAssignment[] @relation("UserAssignments")
+  importedHistories ImportHistory[] @relation("ImportedByUser")
+
+  @@index([tenantIds])
+}
+
+model Contact {
+  id           String            @id @default(auto()) @map("_id") @db.ObjectId
+  businessId   String            @db.ObjectId
+  firstName    String
+  lastName     String?
+  phone        String
+  email        String?
+  city         String?
+  country      String?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime?         @updatedAt
+  deletedAt    DateTime?
+  tenant       Tenant            @relation(fields: [businessId], references: [id])
+  groups       ContactOnGroup[]
+  campaigns    CampaignContact[]
+  messageLogs  MessageLog[]
+  campaignMsgs CampaignMessage[]
+  steps        CampaignStep[]
+  stepRuns     CampaignStepRun[]
+
+  @@unique([phone, businessId])
+}
+
+model Group {
+  id            String           @id @default(auto()) @map("_id") @db.ObjectId
+  businessId    String           @db.ObjectId
+  tenant        Tenant           @relation(fields: [businessId], references: [id])
+  name          String
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  deletedAt     DateTime?
+  contacts      ContactOnGroup[]
+  exportHistory ExportHistory[]
+  importHistory ImportHistory[]
+  createdById String?      @db.ObjectId
+
+}
+
+model ContactOnGroup {
+  id        String  @id @default(auto()) @map("_id") @db.ObjectId
+  contactId String  @db.ObjectId
+  groupId   String  @db.ObjectId
+  contact   Contact @relation(fields: [contactId], references: [id])
+  group     Group   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([contactId, groupId])
+}
+
+model Tag {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Segment {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  name      String
+  filter    Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ExportHistory {
+  id             String        @id @default(auto()) @map("_id") @db.ObjectId
+  businessId     String        @db.ObjectId
+  tenant         Tenant        @relation(fields: [businessId], references: [id])
+  fileName       String
+  status         String?
+  exportedById   String?       @db.ObjectId
+  exportedBy     User?         @relation("ExportedByUser", fields: [exportedById], references: [id])
+  conversationId String?       @db.ObjectId
+  conversation   Conversation? @relation("ExportedConversation", fields: [conversationId], references: [id])
+  groupId        String?       @db.ObjectId
+  group          Group?        @relation(fields: [groupId], references: [id])
+  createdAt      DateTime      @default(now())
+}
+
+model ImportHistory {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId // Use @db.ObjectId
+  businessId String   @db.ObjectId
+  tenant     Tenant   @relation(fields: [businessId], references: [id])
+  fileName   String
+  createdAt  DateTime @default(now())
+  importedById   String?       @db.ObjectId
+  importedBy     User?         @relation("ImportedByUser", fields: [importedById], references: [id])
+  groupId     String?      @db.ObjectId
+  group       Group?       @relation(fields: [groupId], references: [id])
+}
+
+model Template {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  businessId  String   @db.ObjectId
+  name        String
+  language    String   @default("en_US")
+  category    Category
+  status      Status   @default(PENDING)
+  components  Json[]
+sendMediaId   String? 
+  // 🔹 Soft Delete Fields
+  isDeleted   Boolean  @default(false)
+  deletedAt  DateTime?
+
+  createdBy   User?    @relation(fields: [createdById], references: [id])
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Broadcast {
+  id                 String               @id @default(auto()) @map("_id") @db.ObjectId
+  tenantId           String               @db.ObjectId
+  tenant             Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name               String?
+  sender             String
+  messageType        String
+  messageText        String?
+  mediaUrl           String?
+  caption            String?
+  templateId         String?
+  templateComponents Json?
+  createdBy          String
+  audienceType       String
+  status             String               @default("queued")
+  recipients         BroadcastRecipient[]
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+}
+
+model BroadcastRecipient {
+  id           String    @id @default(auto()) @map("_id") @db.ObjectId
+  broadcastId  String    @db.ObjectId
+  contactId    String
+  phone        String
+  status       String    @default("pending")
+  messageId    String?
+  attemptCount Int       @default(0)
+  lastError    String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  broadcast    Broadcast @relation(fields: [broadcastId], references: [id])
+}
+
+model BroadcastDraft {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  tenantId  String   @db.ObjectId
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name      String
+  payload   Json
+  createdBy String
+  createdAt DateTime @default(now())
+}
+
+model Conversation {
+  id              String             @id @default(auto()) @map("_id") @db.ObjectId
+  customerId      String
+  customerName    String?
+  phoneNumber     String
+  businessId      String             @db.ObjectId
+  status          ConversationStatus @default(OPEN)
+  tenant          Tenant             @relation(fields: [businessId], references: [id])
+  messages        Message[]          @relation("ConversationMessages")
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  AgentAssignment AgentAssignment[]
+  exportHistories ExportHistory[]    @relation("ExportedConversation")
+  @@unique([phoneNumber, businessId])
+}
+
+model Message {
+  id             String           @id @default(auto()) @map("_id") @db.ObjectId
+  conversationId String           @db.ObjectId
+  conversation   Conversation     @relation("ConversationMessages", fields: [conversationId], references: [id])
+  whatsappMessageId    String?  @unique
+  content        String?
+  direction      MessageDirection
+  senderId       String?
+  createdAt      DateTime         @default(now())
+  mediaId       String?
+  mediaUrl String?
+
+  mediaType    String?
+  filename  String?
+  latitude  Float?
+  longitude Float?
+  locationName String?
+  locationAddress String?
+  triggerLinks MessageBotTriggerLink[]
+}
+
+model MessageBotTriggerLink {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  messageId    String   @db.ObjectId
+  botTriggerId String   @db.ObjectId
+  createdAt    DateTime @default(now())
+
+  message    Message    @relation(fields: [messageId], references: [id])
+  botTrigger BotTrigger @relation(fields: [botTriggerId], references: [id])
+
+  @@unique([messageId, botTriggerId])
+}
+
+model AgentAssignment {
+  id             String       @id @default(auto()) @map("_id") @db.ObjectId
+  conversationId String       @db.ObjectId
+  conversation   Conversation @relation(fields: [conversationId], references: [id])
+  agentId        String       @db.ObjectId
+  agent          User         @relation("UserAssignments", fields: [agentId], references: [id])
+  assignedAt     DateTime     @default(now())
+}
+
+model Bot {
+  id        String       @id @default(auto()) @map("_id") @db.ObjectId
+  name      String
+  tenantId  String       @db.ObjectId
+  tenant    Tenant       @relation(fields: [tenantId], references: [id])
+  status    Boolean      @default(true)
+  flows     BotFlow[]    @relation("BotToBotFlow")
+  sessions  BotSession[]
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  deletedAt DateTime?
+  createdById String?      @db.ObjectId
+  updatedById String?      @db.ObjectId
+  // Removed unique constraint to allow soft delete
+  // @@unique([tenantId])
+}
+model BotFlow {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  flowName  String
+  flowJson  Json
+  botId     String   @db.ObjectId
+  bot       Bot      @relation("BotToBotFlow", fields: [botId], references: [id], onDelete: Cascade)
+  status    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+  createdById String?      @db.ObjectId
+  updatedById String?      @db.ObjectId
+  triggers BotTrigger[] @relation("BotToBotTrigger")
+}
+
+model BotSession {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId      String
+  
+  currentNode String?
+  botFlowId   String?  @db.ObjectId
+  context     Json
+  botId       String   @db.ObjectId
+  bot         Bot      @relation(fields: [botId], references: [id])
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model BotTrigger {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  businessId String   @db.ObjectId
+  tenant     Tenant   @relation(fields: [businessId], references: [id])
+  botFlowId  String   @db.ObjectId
+  botFlow    BotFlow? @relation("BotToBotTrigger", fields: [botFlowId], references: [id])
+  type       String // 'trigger' | 'auto_reply'
+  keyword    String?  @unique(map: "unique_bot_keyword") // unique per bot
+  message    String
+  flowJson   Json?
+  status     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  deletedAt  DateTime?
+
+  messageLinks MessageBotTriggerLink[]
+
+  @@unique([botFlowId, keyword])
+}
+
+model Campaign {
+  id          String            @id @default(auto()) @map("_id") @db.ObjectId
+  businessId  String // Meta business ID
+  name        String
+  description String?
+  isDeleted     Boolean  @default(false) // ✅ soft delete
+  status      String            @default("draft")
+  scheduledAt DateTime?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  subscribers CampaignContact[]
+  messages    CampaignMessage[]
+  logs        MessageLog[]
+  steps       CampaignStep[]
+
+  // 👇 REQUIRED for relation with CampaignStepRun
+  stepRuns CampaignStepRun[]
+}
+
+model CampaignContact {
+  id         String    @id @default(auto()) @map("_id") @db.ObjectId
+  campaignId String    @db.ObjectId
+  contactId  String    @db.ObjectId  
+  isDeleted     Boolean  @default(false) // ✅ soft delete
+  status     String?   @default("pending")
+  lastSentAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contact  Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, contactId])
+}
+
+model CampaignStepRun {
+  id         String  @id @default(auto()) @map("_id") @db.ObjectId
+  campaignId String  @db.ObjectId
+  contactId  String? @db.ObjectId
+  stepId     String? @db.ObjectId
+  conversationId String?  // ✅ reused, not recreated  
+  isDeleted     Boolean  @default(false) // ✅ soft delete
+  status    String       // pending | success | failed
+  attempts  Int      @default(0)
+  error     String?
+
+  // Optional but helpful
+  mode      String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  campaign Campaign      @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contact  Contact?      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  step     CampaignStep? @relation(fields: [stepId], references: [id], onDelete: Cascade)
+}
+
+
+model CampaignStep {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  campaignId   String   @db.ObjectId
+  order        Int
+  delay        Int?
+  content      String
+  type         String
+  sendAfter    String?
+  isDeleted    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  templateId   String? @db.ObjectId
+  templateData Json?
+
+  contactId String?  @db.ObjectId
+  campaign  Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contact   Contact? @relation(fields: [contactId], references: [id])
+
+  runs CampaignStepRun[]
+}
+
+
+model MessageLog {
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  campaignId        String   @db.ObjectId
+  contactId         String   @db.ObjectId
+  content           Json
+  providerMessageId String?
+  status            String
+  error             String?
+  createdAt         DateTime @default(now())
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contact  Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+}
+
+model CampaignMessage {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  campaignId String   @db.ObjectId
+  contactId  String?  @db.ObjectId
+  phone      String
+  content    String
+  type       String  
+  isDeleted     Boolean  @default(false) // ✅ soft delete
+  status     String   @default("pending")
+  error      String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contact  Contact? @relation(fields: [contactId], references: [id])
+}
+
+model Opportunity {
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  opportunityId     String   @unique
+  opportunityName   String
+  customerName      String
+  customerMobile    String
+  opportunityStage  String
+  assignedAgent     String
+  company           String?
+  country           String?
+  tenantId          String?  @db.ObjectId
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([tenantId])
+}
